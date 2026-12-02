@@ -95,6 +95,49 @@ jobs:
             echo "Will build ${TAG}"
           fi
 
+      - name: Heartbeat
+        shell: bash
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          BUILD: ${{ steps.resolve.outputs.build }}
+        run: |
+          set -euo pipefail
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          due=$(python3 - <<'PY'
+          import datetime, json, pathlib
+          path = pathlib.Path('feed-status.json')
+          now = datetime.datetime.now(datetime.timezone.utc)
+          try:
+              last = datetime.datetime.fromisoformat(
+                  json.loads(path.read_text())['lastCheck'].replace('Z', '+00:00'))
+              print('yes' if (now - last).days >= 14 else 'no')
+          except Exception:
+              print('yes')
+          PY
+          )
+          if [ "$due" != "yes" ]; then
+            echo "Heartbeat not due yet"
+            exit 0
+          fi
+          export NOW="$now"
+          python3 - <<'PY'
+          import json, os, pathlib
+          pathlib.Path('feed-status.json').write_text(
+              json.dumps({
+                  "lastCheck": os.environ["NOW"],
+                  "upstreamTag": os.environ["TAG"],
+                  "version": os.environ["VERSION"],
+                  "build": os.environ["BUILD"] == "true",
+              }, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add feed-status.json
+          git commit -m "chore: heartbeat ${now}"
+          git push origin HEAD:main
+
   linux-amd64:
     name: Linux amd64
     needs: prepare
