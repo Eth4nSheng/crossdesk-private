@@ -529,6 +529,7 @@ jobs:
               '</body></html>\n')
           pathlib.Path("index.html").write_text(index_html, encoding="utf-8")
           PY
+          chmod 0644 version.json index.html
           head -c 400 version.json
 
       - name: Upload packages to update host
