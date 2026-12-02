@@ -3,41 +3,135 @@ name: Private Build
 on:
   workflow_dispatch:
     inputs:
-      host_only:
-        description: "同时构建被控端专用版（隐藏发起控制入口）"
+      upstream_tag:
+        description: "上游 tag（留空使用最新 release）"
+        required: false
+        type: string
+      force:
+        description: "即使该版本已发布也重新构建"
         required: false
         type: boolean
-        default: true
+        default: false
+  schedule:
+    - cron: "0 19 * * *"
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
+
+concurrency:
+  group: private-build
+  cancel-in-progress: false
 
 env:
-  VERSION: "1.7.7"
-  UPSTREAM_TAG: "v1.7.7-20261124"
-  PATCH_FILE: "crossdesk-private.patch"
+  UPSTREAM_REPO: kunkundi/crossdesk
+  FEED_TAG: update
+  UPDATE_ORIGIN: https://47.101.34.130:8443
+  DEPLOY_HOST: 47.101.34.130
+  DEPLOY_USER: updates
+  DEPLOY_PATH: /opt/crossdesk-updates/packages
 
 jobs:
+  prepare:
+    name: Resolve upstream version
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      public_key: ${{ steps.resolve.outputs.public_key }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v5
+
+      - name: Resolve tag and signing key
+        id: resolve
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_SIGNING_KEY_BASE64: ${{ secrets.UPDATE_SIGNING_KEY_BASE64 }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ -z "${UPDATE_SIGNING_KEY_BASE64}" ]; then
+            echo "::error::缺少 UPDATE_SIGNING_KEY_BASE64 secret，请先生成 Ed25519 私钥并添加。"
+            exit 1
+          fi
+
+          TAG="${INPUT_TAG}"
+          if [ -z "${TAG}" ]; then
+            TAG=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq .tag_name)
+          fi
+          VERSION="${TAG#v}"
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+)+(-[0-9]+)*$ ]]; then
+            echo "::error::上游 tag ${TAG} 无法转换为合法版本号"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          umask 077
+          echo "${UPDATE_SIGNING_KEY_BASE64}" | base64 -d > /tmp/update-key.pem
+          if ! openssl pkey -in /tmp/update-key.pem -text -noout 2>/dev/null | grep -q ED25519; then
+            echo "::error::UPDATE_SIGNING_KEY_BASE64 不是 Ed25519 私钥"
+            exit 1
+          fi
+          PUBLIC_KEY=$(openssl pkey -in /tmp/update-key.pem -pubout -outform DER \
+            | tail -c 32 | od -An -tx1 | tr -d ' \n')
+          echo "public_key=${PUBLIC_KEY}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p feed
+          gh release download "${FEED_TAG}" -p version.json -D feed --clobber 2>/dev/null || true
+          CURRENT=""
+          if [ -f feed/version.json ]; then
+            CURRENT=$(python3 -c "import json;print(json.load(open('feed/version.json')).get('upstreamTag',''))" 2>/dev/null || true)
+          fi
+          if [ "${CURRENT}" = "${TAG}" ] && [ "${FORCE}" != "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Feed already at ${TAG}, skipping build"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Will build ${TAG}"
+          fi
+
   linux-amd64:
     name: Linux amd64
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     container:
       image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
       options: --user root
     env:
       XMAKE_GLOBALDIR: /data
     steps:
-      - name: Checkout build configuration
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Fetch CrossDesk source and apply private patch
+      - name: Fetch upstream and apply patch
         shell: bash
         run: |
-          git clone --depth 1 --branch "${UPSTREAM_TAG}" \
-            https://github.com/kunkundi/crossdesk.git src
-          git -C src apply "$GITHUB_WORKSPACE/${PATCH_FILE}"
+          git clone --depth 1 --branch "${{ needs.prepare.outputs.tag }}" \
+            "https://github.com/${UPSTREAM_REPO}.git" src
+          git -C src apply "$GITHUB_WORKSPACE/crossdesk-private.patch"
           git -C src submodule update --init --recursive
+
+      - name: Configure private update endpoints
+        shell: bash
+        working-directory: src
+        run: |
+          cat > apps/desktop/src/updater/private_update_config.h <<EOF
+          #ifndef _PRIVATE_UPDATE_CONFIG_H_
+          #define _PRIVATE_UPDATE_CONFIG_H_
+          #define CROSSDESK_UPDATE_MANIFEST_HOST "https://github.com"
+          #define CROSSDESK_UPDATE_MANIFEST_PATH "/${{ github.repository }}/releases/download/update/version.json"
+          #define CROSSDESK_UPDATE_ORIGIN "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH "/version.json"
+          #define CROSSDESK_UPDATE_FALLBACK_URL "${UPDATE_ORIGIN}"
+          #endif
+          EOF
 
       - name: Setup Xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -63,6 +157,9 @@ jobs:
       - name: Build and package
         working-directory: src
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CROSSDESK_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
         run: |
           set -euo pipefail
           dist="$GITHUB_WORKSPACE/dist"
@@ -86,34 +183,59 @@ jobs:
             done
           }
           build_variant normal
-          if [[ "${{ inputs.host_only }}" == "true" ]]; then
-            build_variant host-only
-          fi
+          build_variant host-only
 
-      - name: Upload Linux packages
+      - name: Upload Linux normal packages
         uses: actions/upload-artifact@v6
         with:
-          name: crossdesk-linux-amd64
-          path: "dist/*.deb"
+          name: linux-normal
+          path: |
+            dist/crossdesk-linux-amd64-*.deb
+            dist/crossdesk-virtual-desktop-xfce-linux-amd64-*.deb
+            !dist/*-host-only.deb
+          if-no-files-found: error
+
+      - name: Upload Linux host-only packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-host-only
+          path: dist/*-host-only.deb
           if-no-files-found: error
 
   macos-arm64:
     name: macOS arm64
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
-      - name: Checkout build configuration
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Fetch CrossDesk source and apply private patch
+      - name: Fetch upstream and apply patch
         shell: bash
         run: |
-          git clone --depth 1 --branch "${UPSTREAM_TAG}" \
-            https://github.com/kunkundi/crossdesk.git src
-          git -C src apply "$GITHUB_WORKSPACE/${PATCH_FILE}"
+          git clone --depth 1 --branch "${{ needs.prepare.outputs.tag }}" \
+            "https://github.com/${UPSTREAM_REPO}.git" src
+          git -C src apply "$GITHUB_WORKSPACE/crossdesk-private.patch"
           git -C src submodule update --init --recursive
+
+      - name: Configure private update endpoints
+        shell: bash
+        working-directory: src
+        run: |
+          cat > apps/desktop/src/updater/private_update_config.h <<EOF
+          #ifndef _PRIVATE_UPDATE_CONFIG_H_
+          #define _PRIVATE_UPDATE_CONFIG_H_
+          #define CROSSDESK_UPDATE_MANIFEST_HOST "https://github.com"
+          #define CROSSDESK_UPDATE_MANIFEST_PATH "/${{ github.repository }}/releases/download/update/version.json"
+          #define CROSSDESK_UPDATE_ORIGIN "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH "/version.json"
+          #define CROSSDESK_UPDATE_FALLBACK_URL "${UPDATE_ORIGIN}"
+          #endif
+          EOF
 
       - name: Setup Xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -127,6 +249,9 @@ jobs:
       - name: Build and package
         working-directory: src
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CROSSDESK_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
         run: |
           set -euo pipefail
           dist="$GITHUB_WORKSPACE/dist"
@@ -146,34 +271,58 @@ jobs:
                "$dist/crossdesk-macos-arm64-${VERSION}${suffix}.pkg"
           }
           build_variant normal
-          if [[ "${{ inputs.host_only }}" == "true" ]]; then
-            build_variant host-only
-          fi
+          build_variant host-only
 
-      - name: Upload macOS package
+      - name: Upload macOS normal package
         uses: actions/upload-artifact@v6
         with:
-          name: crossdesk-macos-arm64
-          path: "dist/*.pkg"
+          name: macos-normal
+          path: |
+            dist/crossdesk-macos-arm64-*.pkg
+            !dist/*-host-only.pkg
+          if-no-files-found: error
+
+      - name: Upload macOS host-only package
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-host-only
+          path: dist/*-host-only.pkg
           if-no-files-found: error
 
   windows-x64:
     name: Windows x64
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       XMAKE_GLOBALDIR: D:\xmake_global
     steps:
-      - name: Checkout build configuration
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Fetch CrossDesk source and apply private patch
+      - name: Fetch upstream and apply patch
         shell: bash
         run: |
-          git clone --depth 1 --branch "${UPSTREAM_TAG}" \
-            https://github.com/kunkundi/crossdesk.git src
-          git -C src apply "$GITHUB_WORKSPACE/${PATCH_FILE}"
+          git clone --depth 1 --branch "${{ needs.prepare.outputs.tag }}" \
+            "https://github.com/${UPSTREAM_REPO}.git" src
+          git -C src apply "$GITHUB_WORKSPACE/crossdesk-private.patch"
           git -C src submodule update --init --recursive
+
+      - name: Configure private update endpoints
+        shell: bash
+        working-directory: src
+        run: |
+          cat > apps/desktop/src/updater/private_update_config.h <<EOF
+          #ifndef _PRIVATE_UPDATE_CONFIG_H_
+          #define _PRIVATE_UPDATE_CONFIG_H_
+          #define CROSSDESK_UPDATE_MANIFEST_HOST "https://github.com"
+          #define CROSSDESK_UPDATE_MANIFEST_PATH "/${{ github.repository }}/releases/download/update/version.json"
+          #define CROSSDESK_UPDATE_ORIGIN "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST "${UPDATE_ORIGIN}"
+          #define CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH "/version.json"
+          #define CROSSDESK_UPDATE_FALLBACK_URL "${UPDATE_ORIGIN}"
+          #endif
+          EOF
 
       - name: Setup Xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -189,6 +338,9 @@ jobs:
       - name: Build and package
         working-directory: src
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CROSSDESK_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
         run: |
           $dist = "$env:GITHUB_WORKSPACE\dist"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -206,13 +358,166 @@ jobs:
             Move-Item -Force $source $target
           }
           Build-Variant "" "n"
-          if ("${{ inputs.host_only }}" -eq "true") {
-            Build-Variant "host-only" "y"
-          }
+          Build-Variant "host-only" "y"
 
-      - name: Upload Windows installer
+      - name: Upload Windows normal installer
         uses: actions/upload-artifact@v6
         with:
-          name: crossdesk-windows-x64
-          path: "dist/*.exe"
+          name: windows-normal
+          path: |
+            dist/crossdesk-win-x64-*.exe
+            !dist/*-host-only.exe
           if-no-files-found: error
+
+      - name: Upload Windows host-only installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-host-only
+          path: dist/*-host-only.exe
+          if-no-files-found: error
+
+  publish:
+    name: Sign and publish update feed
+    needs: [prepare, linux-amd64, macos-arm64, windows-x64]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: "*-normal"
+
+      - name: Prepare packages with updater filenames
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          linux_deb=$(ls artifacts/linux-normal/crossdesk-linux-amd64-*.deb | head -1)
+          linux_vd_deb=$(ls artifacts/linux-normal/crossdesk-virtual-desktop-xfce-linux-amd64-*.deb | head -1)
+          macos_pkg=$(ls artifacts/macos-normal/crossdesk-macos-arm64-*.pkg | head -1)
+          windows_exe=$(ls artifacts/windows-normal/crossdesk-win-x64-*.exe | head -1)
+          cp "$linux_deb" "packages/crossdesk-linux-amd64-v${VERSION}.deb"
+          cp "$linux_vd_deb" "packages/crossdesk-virtual-desktop-xfce-linux-amd64-v${VERSION}.deb"
+          cp "$macos_pkg" "packages/crossdesk-macos-arm64-v${VERSION}.pkg"
+          cp "$windows_exe" "packages/crossdesk-win-x64-v${VERSION}.exe"
+          ls -lh packages
+
+      - name: Sign version.json
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY_BASE64: ${{ secrets.UPDATE_SIGNING_KEY_BASE64 }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "${UPDATE_SIGNING_KEY_BASE64}" | base64 -d > /tmp/update-key.pem
+          openssl pkey -in /tmp/update-key.pem -pubout -out /tmp/update-pub.pem
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          origin = os.environ["UPDATE_ORIGIN"]
+          entries = [
+              ("windows-x64", f"crossdesk-win-x64-v{version}.exe"),
+              ("macos-arm64", f"crossdesk-macos-arm64-v{version}.pkg"),
+              ("linux-amd64", f"crossdesk-linux-amd64-v{version}.deb"),
+              ("linux-amd64-virtual-desktop-xfce",
+               f"crossdesk-virtual-desktop-xfce-linux-amd64-v{version}.deb"),
+          ]
+          downloads = {}
+          for platform, filename in entries:
+              path = pathlib.Path("packages") / filename
+              data = path.read_bytes()
+              payload = {
+                  "schema": 1,
+                  "platform": platform,
+                  "version": version,
+                  "filename": filename,
+                  "url": f"{origin}/{filename}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+              text = json.dumps(payload, separators=(",", ":"))
+              pathlib.Path("/tmp/payload.json").write_text(text, encoding="utf-8")
+              signature_bytes = subprocess.check_output([
+                  "openssl", "pkeyutl", "-sign", "-inkey", "/tmp/update-key.pem",
+                  "-rawin", "-in", "/tmp/payload.json",
+              ])
+              pathlib.Path("/tmp/signature.bin").write_bytes(signature_bytes)
+              subprocess.check_call([
+                  "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", "/tmp/update-pub.pem",
+                  "-rawin", "-in", "/tmp/payload.json",
+                  "-sigfile", "/tmp/signature.bin",
+              ], stdout=subprocess.DEVNULL)
+              signature = signature_bytes.hex()
+              downloads[platform] = {
+                  "version": version,
+                  "filename": filename,
+                  "url": f"{origin}/{filename}",
+                  "update": {"payload": text, "signature": signature},
+              }
+          manifest = {
+              "version": version,
+              "releaseDate": __import__("datetime").date.today().isoformat(),
+              "upstreamTag": tag,
+              "downloads": downloads,
+          }
+          pathlib.Path("version.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+          link_items = "".join(
+              f'<li><a href="{filename}">{filename}</a></li>'
+              for _, filename in entries)
+          index_html = (
+              '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+              '<title>CrossDesk 私有更新源</title>'
+              '<style>body{font-family:system-ui,sans-serif;max-width:760px;'
+              'margin:40px auto;padding:0 16px}code{background:#f2f2f2;'
+              'padding:2px 4px;border-radius:4px}li{margin:6px 0}</style>'
+              '</head><body><h1>CrossDesk 私有更新源</h1>'
+              f'<p>当前版本：<code>{version}</code>（上游 <code>{tag}</code>）</p>'
+              '<p><a href="version.json">version.json</a></p><ul>'
+              + link_items +
+              '</ul><p>被控端版请从 GitHub Actions 的 Artifacts 下载。</p>'
+              '</body></html>\n')
+          pathlib.Path("index.html").write_text(index_html, encoding="utf-8")
+          PY
+          head -c 400 version.json
+
+      - name: Upload packages to update host
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+          scp -i /tmp/deploy_key -o IdentitiesOnly=yes \
+            packages/* version.json index.html "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/"
+
+      - name: Upload version.json to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
+            gh release create "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "CrossDesk update feed" \
+              --notes "Signed manifest for the private CrossDesk build."
+          gh release upload "${FEED_TAG}" version.json \
+            --repo "${GITHUB_REPOSITORY}" --clobber
+
+      - name: Keep the latest three package versions on the host
+        shell: bash
+        run: |
+          ssh -i /tmp/deploy_key -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'ls -1t '"${DEPLOY_PATH}"'/*.deb '"${DEPLOY_PATH}"'/*.pkg '"${DEPLOY_PATH}"'/*.exe 2>/dev/null | tail -n +13 | xargs -r rm -f'
