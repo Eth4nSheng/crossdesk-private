@@ -185,17 +185,17 @@ jobs:
         working-directory: src
         shell: bash
         run: |
-          if pkg-config --exists dbus-1 libdrm fuse fuse3 && \
+          if pkg-config --exists dbus-1 fribidi libdrm fuse fuse3 && \
              test -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h && \
              test -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h; then
             exit 0
           fi
           apt-get update
           apt-get install -y --no-install-recommends \
-            libdbus-1-dev libdrm-dev libfuse-dev libfuse3-dev
+            libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev
           rm -rf /var/lib/apt/lists/*
           install-crossdesk-pipewire-sdk
-          pkg-config --exists dbus-1 libdrm fuse fuse3
+          pkg-config --exists dbus-1 fribidi libdrm fuse fuse3
 
       - name: Build and package
         working-directory: src
