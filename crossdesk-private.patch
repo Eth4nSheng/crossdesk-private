@@ -15,7 +15,7 @@ index 329c36e..3f45f51 100644
  # be written as their owners, including when apt runs without a desktop login.
  [ "$1" = configure ] && [ -n "${2:-}" ] || exit 0
 diff --git a/apps/desktop/scripts/linux/package_deb.sh b/apps/desktop/scripts/linux/package_deb.sh
-index 938ee86..96f63d7 100755
+index c9bb245..e892d40 100755
 --- a/apps/desktop/scripts/linux/package_deb.sh
 +++ b/apps/desktop/scripts/linux/package_deb.sh
 @@ -83,6 +83,22 @@ install -m 0755 "$SCRIPT_DIR/autostart_postinst.sh" "$DEBIAN_DIR/postinst"
@@ -60,7 +60,7 @@ index 856bc81..8bddfbd 100644
      [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 500 && "$account" != nobody ]] || continue
      /usr/bin/sudo -n -H -u "#$uid" -- /bin/sh -c '
 diff --git a/apps/desktop/scripts/macos/pkg_arm64.sh b/apps/desktop/scripts/macos/pkg_arm64.sh
-index 0b17e85..74f24e1 100755
+index 210541a..5a8cb29 100755
 --- a/apps/desktop/scripts/macos/pkg_arm64.sh
 +++ b/apps/desktop/scripts/macos/pkg_arm64.sh
 @@ -75,6 +75,10 @@ rm -rf "${APP_BUNDLE}" "${PKG_NAME}" "${DMG_NAME}" build_pkg_temp build_pkg_scri
@@ -75,7 +75,7 @@ index 0b17e85..74f24e1 100755
  cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_updater"
  chmod +x "${MACOS_DIR}/crossdesk_updater"
 diff --git a/apps/desktop/scripts/macos/pkg_x64.sh b/apps/desktop/scripts/macos/pkg_x64.sh
-index 1233952..9999160 100755
+index c7ca654..3e81f83 100755
 --- a/apps/desktop/scripts/macos/pkg_x64.sh
 +++ b/apps/desktop/scripts/macos/pkg_x64.sh
 @@ -75,6 +75,10 @@ rm -rf "${APP_BUNDLE}" "${PKG_NAME}" "${DMG_NAME}" build_pkg_temp build_pkg_scri
@@ -90,11 +90,11 @@ index 1233952..9999160 100755
  cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_updater"
  chmod +x "${MACOS_DIR}/crossdesk_updater"
 diff --git a/apps/desktop/scripts/windows/nsis_script.nsi b/apps/desktop/scripts/windows/nsis_script.nsi
-index 01641ff..0494434 100644
+index c39e36b..20aaf86 100644
 --- a/apps/desktop/scripts/windows/nsis_script.nsi
 +++ b/apps/desktop/scripts/windows/nsis_script.nsi
-@@ -2,6 +2,9 @@
- !addincludedir "${__FILEDIR__}"
+@@ -8,6 +8,9 @@
+ !endif
  
  ; Installer initial constants
 +!ifndef CA_SHA1
@@ -103,10 +103,10 @@ index 01641ff..0494434 100644
  !define PRODUCT_NAME "CrossDesk"
  !define PRODUCT_VERSION "${VERSION}"
  !define PRODUCT_VERSION_NUMERIC "${VERSION_NUMERIC}"
-@@ -117,6 +120,15 @@ installApp:
-     ; copies apps\desktop\resources\windows\usbmmidd_v2 into the release
-     ; output directory after building crossdesk; its License.txt ships with it.
-     File /r "..\..\..\..\build\windows\x64\release\usbmmidd_v2"
+@@ -191,6 +194,16 @@ installApp:
+         ${EndIf}
+     !endif
+ 
 +    ; Private deployment root CA for the bundled signaling server.
 +    File /oname=api.crossdesk.cn_root.crt "..\..\..\..\custom\api.crossdesk.cn_root.crt"
 +
@@ -116,10 +116,11 @@ index 01641ff..0494434 100644
 +    ${If} $0 != 0
 +        MessageBox MB_ICONEXCLAMATION|MB_OK "Could not install the CrossDesk private root certificate. The client may fail to connect to the private server."
 +    ${EndIf}
- 
++
+     Call PrepareBundledDrivers
      Call RegisterInstalledService
  
-@@ -155,6 +167,10 @@ Section -AdditionalIcons
+@@ -230,6 +243,10 @@ Section -AdditionalIcons
  SectionEnd
  
  Section "Uninstall"
@@ -130,30 +131,34 @@ index 01641ff..0494434 100644
      ; Check if CrossDesk is running
      StrCpy $1 "CrossDesk.exe"
      
-diff --git a/apps/desktop/scripts/windows/pkg_x64.ps1 b/apps/desktop/scripts/windows/pkg_x64.ps1
-index b700a79..7667af8 100644
---- a/apps/desktop/scripts/windows/pkg_x64.ps1
-+++ b/apps/desktop/scripts/windows/pkg_x64.ps1
-@@ -56,10 +56,16 @@ function Convert-To-WindowsVersion {
+diff --git a/apps/desktop/scripts/windows/pkg.ps1 b/apps/desktop/scripts/windows/pkg.ps1
+index fac32b9..0bbe053 100644
+--- a/apps/desktop/scripts/windows/pkg.ps1
++++ b/apps/desktop/scripts/windows/pkg.ps1
+@@ -60,6 +60,12 @@ function Convert-To-WindowsVersion {
  $normalizedVersion = Normalize-AppVersion -InputVersion $Version
  $windowsVersion = Convert-To-WindowsVersion -InputVersion $normalizedVersion
  $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 +$repoRoot = (Resolve-Path (Join-Path $scriptDir "..\..\..\..")).Path
-+$caSha1 = ""
 +$caPath = Join-Path $repoRoot "custom\api.crossdesk.cn_root.crt"
-+if (Test-Path $caPath) {
++$caSha1 = ""
++if (Test-Path -LiteralPath $caPath) {
 +  $caSha1 = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($caPath).Thumbprint
 +}
+ $Arch = $Arch.ToLowerInvariant()
+ $releaseDir = (Resolve-Path -LiteralPath (Join-Path $BuildRoot "windows\$Arch\release")).Path
  
- Push-Location $scriptDir
- try {
--  & makensis "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" "nsis_script.nsi"
-+  & makensis "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" "/DCA_SHA1=$caSha1" "nsis_script.nsi"
+@@ -132,7 +138,7 @@ try {
+   [System.IO.File]::WriteAllText($repairScript, $script, [System.Text.UTF8Encoding]::new($false))
+   & makensis "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" `
+     "/DSERVICE_BUILD_ID=$serviceBuild" "/DREPAIR_SCRIPT=$repairScript" `
+-    "/DTARGET_ARCH=$Arch" "/DAPP_BUILD_DIR=$releaseDir" "nsis_script.nsi"
++    "/DTARGET_ARCH=$Arch" "/DAPP_BUILD_DIR=$releaseDir" "/DCA_SHA1=$caSha1" "nsis_script.nsi"
    if ($LASTEXITCODE -ne 0) {
      exit $LASTEXITCODE
    }
 diff --git a/apps/desktop/src/config_center/config_center.cpp b/apps/desktop/src/config_center/config_center.cpp
-index 847ee45..528dfe7 100644
+index 3ee8057..764998a 100644
 --- a/apps/desktop/src/config_center/config_center.cpp
 +++ b/apps/desktop/src/config_center/config_center.cpp
 @@ -1,5 +1,7 @@
@@ -164,18 +169,16 @@ index 847ee45..528dfe7 100644
  #include <algorithm>
  #include <charconv>
  #include <chrono>
-@@ -111,6 +113,10 @@ int ConfigCenter::Load() {
-       LOG_ERROR("Cannot read existing configuration; restricting incoming connections");
+@@ -152,6 +154,8 @@ int ConfigCenter::Load(LoadMode mode) {
+       LOG_ERROR("Cannot read existing configuration; disabling ID connections and clipboard sync and restricting LAN access");
        return -1;
      }
-+    // Record the private defaults on the freshly created file so a later
-+    // launch does not re-apply them over a user's own settings.
 +    ini_->SetLongValue(section_, "custom_defaults_version",
 +                       kCustomDefaultsVersion);
-     Save();
+     if (mode == LoadMode::RepairFile) Save();
      return -1;
    }
-@@ -203,8 +209,8 @@ int ConfigCenter::Load() {
+@@ -257,8 +261,8 @@ int ConfigCenter::Load(LoadMode mode) {
        persist_config_migration = true;
      }
    }
@@ -184,9 +187,9 @@ index 847ee45..528dfe7 100644
 +  enable_self_hosted_ = ini_->GetBoolValue(
 +      section_, "enable_self_hosted", kCustomSelfHostedDefault);
  
-   const char* signal_server_host_value =
-       ini_->GetValue(section_, "signal_server_host", nullptr);
-@@ -212,16 +218,33 @@ int ConfigCenter::Load() {
+   {
+     std::lock_guard lock(proxy_mutex_);
+@@ -279,16 +283,33 @@ int ConfigCenter::Load(LoadMode mode) {
        strlen(signal_server_host_value) > 0) {
      signal_server_host_ = signal_server_host_value;
    } else {
@@ -224,32 +227,31 @@ index 847ee45..528dfe7 100644
    }
    enable_autostart_ =
        ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
-@@ -351,6 +374,8 @@ int ConfigCenter::Save() {
+@@ -453,6 +474,8 @@ int ConfigCenter::Save() {
                      turn_mode_ != TURN_MODE::DISABLED);
    ini_->SetBoolValue(section_, "enable_srtp", true);
    ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
 +  ini_->SetLongValue(section_, "custom_defaults_version",
 +                     kCustomDefaultsVersion);
  
-   // only save when self hosted
-   if (enable_self_hosted_) {
+   WriteProxy(*ini_, section_, GetProxySettings());
+ 
 diff --git a/apps/desktop/src/config_center/config_center.h b/apps/desktop/src/config_center/config_center.h
-index a126ced..c09bafc 100644
+index da42e9c..17aea70 100644
 --- a/apps/desktop/src/config_center/config_center.h
 +++ b/apps/desktop/src/config_center/config_center.h
-@@ -18,6 +18,8 @@
- #include <utility>
+@@ -22,6 +22,7 @@
  #include <string>
+ #include <vector>
  
 +#include "custom_build.h"
-+
- 
- namespace crossdesk {
- 
-@@ -154,11 +156,11 @@ class ConfigCenter {
-   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
-   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
+ #include "proxy_settings.h"
+ #include "network/https_proxy.h"
+ #include "privacy/privacy_screen_mode.h"
+@@ -227,11 +228,11 @@ class ConfigCenter {
    bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
+   mutable std::mutex proxy_mutex_;
+   ProxySettings proxy_;
 -  std::string signal_server_host_ = "";
 +  std::string signal_server_host_ = kCustomSignalServerHost;
    std::string signal_server_host_default_ = "api.crossdesk.cn";
@@ -285,10 +287,10 @@ index 0000000..27c69ee
 +
 +#endif  // _CUSTOM_BUILD_H_
 diff --git a/apps/desktop/src/gui/application/gui_application.cpp b/apps/desktop/src/gui/application/gui_application.cpp
-index 2d90de8..5f65fc2 100644
+index 1fe338e..4b0174b 100644
 --- a/apps/desktop/src/gui/application/gui_application.cpp
 +++ b/apps/desktop/src/gui/application/gui_application.cpp
-@@ -108,6 +108,7 @@
+@@ -120,6 +120,7 @@
  #include "ui/release_notes_text.h"
  #include "ui/ui_localization.h"
  #include "update_checker.h"
@@ -296,8 +298,8 @@ index 2d90de8..5f65fc2 100644
  #if CROSSDESK_HAS_UPDATER
  #include "updater/update_controller.h"
  #endif
-@@ -1835,6 +1836,10 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
- #endif
+@@ -2395,6 +2396,10 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
+   main->set_proxy_has_password(!proxy.credential.empty());
    main->set_server_host(signal_server_ip_self_);
    main->set_server_port(signal_server_port_self_);
 +#if defined(CROSSDESK_HOST_ONLY) && CROSSDESK_HOST_ONLY
@@ -307,7 +309,7 @@ index 2d90de8..5f65fc2 100644
    main->set_self_host_settings_error("");
    main->set_gallery_resolution_index(ui_->gallery.stream_settings.resolution);
    main->set_gallery_frame_rate_index(ui_->gallery.stream_settings.FrameRateIndex());
-@@ -2283,7 +2288,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
+@@ -2940,7 +2945,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
    main->on_open_manual_download([this] {
      const auto& latest = update_checker_->latest();
      OpenUrl(latest && !latest->download_url.empty() ? latest->download_url
@@ -316,7 +318,7 @@ index 2d90de8..5f65fc2 100644
    });
    main->on_open_download([this, main] {
  #if CROSSDESK_HAS_UPDATER
-@@ -2348,6 +2353,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
+@@ -3016,6 +3021,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
      }
    });
    main->on_check_for_updates([this] {
@@ -326,7 +328,7 @@ index 2d90de8..5f65fc2 100644
      update_checker_->RequestCheck();
      SyncMainWindow();
    });
-@@ -3101,6 +3109,9 @@ void GuiApplication::Tick() {
+@@ -4117,6 +4125,9 @@ void GuiApplication::Tick() {
  }
  
  void GuiApplication::PollUpdateCheck() {
@@ -336,71 +338,72 @@ index 2d90de8..5f65fc2 100644
  #if CROSSDESK_HAS_UPDATER
    if (updater_) {
      // The event loop is running and initialization has completed.
-@@ -5573,6 +5584,10 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
+@@ -7919,6 +7930,11 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
  }
  
- void GuiApplication::ConnectFromUi(const std::string& input) {
+ void GuiApplication::ConnectFromUi(const std::string& input, bool view_only) {
 +#if defined(CROSSDESK_HOST_ONLY) && CROSSDESK_HOST_ONLY
 +  (void)input;
++  (void)view_only;
 +  return;
 +#endif
    ui_->gallery_auth_id.clear();
    if (input.rfind("lan-", 0) == 0) {
      if (!LanAvailable()) return;
 diff --git a/apps/desktop/src/gui/runtime/connection_runtime.cpp b/apps/desktop/src/gui/runtime/connection_runtime.cpp
-index 568e00a..4ac6fcf 100644
+index 2309f43..0eedc3b 100644
 --- a/apps/desktop/src/gui/runtime/connection_runtime.cpp
 +++ b/apps/desktop/src/gui/runtime/connection_runtime.cpp
-@@ -659,6 +659,14 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
+@@ -880,6 +880,14 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
  int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                            bool remember_password, bool bypass_presence_check,
-                           bool background) {
+                           RemoteSession::StartMode mode) {
 +#if defined(CROSSDESK_HOST_ONLY) && CROSSDESK_HOST_ONLY
 +  (void)remote_id;
 +  (void)password;
 +  (void)remember_password;
 +  (void)bypass_presence_check;
-+  (void)background;
++  (void)mode;
 +  return 0;
 +#endif
-   // Do not recreate a failed peer or send another probe during a server cooldown.
-   if (const auto current = FindRemoteSession(remote_id);
-       current && current->connection_auth_.Get().retry_after > 0) {
+   const bool background = mode.background;
+   if (!IdConnectionsAllowed()) return -1;
+   const auto stale = FindRemoteSession(remote_id);
 diff --git a/apps/desktop/src/gui/ui/main_window.slint b/apps/desktop/src/gui/ui/main_window.slint
-index c2ee6ea..2c63267 100644
+index 9edaa42..3287555 100644
 --- a/apps/desktop/src/gui/ui/main_window.slint
 +++ b/apps/desktop/src/gui/ui/main_window.slint
-@@ -711,6 +711,7 @@ export component MainWindow inherits Window {
-         } else { root.connection-cancel(); }
+@@ -866,6 +866,7 @@ export component MainWindow inherits Window {
      }
      in-out property <string> remote-id-input: "";
+     in-out property <bool> connect-view-only: false;
 +    in-out property <bool> host-only: false;
-     in property <bool> password-visible: true;
+     in property <bool> password-visible: false;
      in property <bool> password-change-pending: false;
      in property <HostPresence> host-presence: unused;
-@@ -1590,7 +1591,7 @@ export component MainWindow inherits Window {
+@@ -1606,7 +1607,7 @@ export component MainWindow inherits Window {
              z: 1;
              local-card := WorkbenchCard {
                  x: 0px; y: 0px;
 -                width: (parent.width - 16px) / 2; height: parent.height;
 +                width: root.host-only ? parent.width : (parent.width - 16px) / 2; height: parent.height;
                  Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
-                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-                 local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted; vertical-alignment: top; }
-@@ -1847,6 +1848,7 @@ export component MainWindow inherits Window {
+                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 29px; wrap: word-wrap; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
+                 local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted-text; vertical-alignment: top; }
+@@ -1915,6 +1916,7 @@ export component MainWindow inherits Window {
                  }
              }
              WorkbenchCard {
 +                visible: !root.host-only;
                  x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
                  Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
-                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-@@ -1902,6 +1904,7 @@ export component MainWindow inherits Window {
+                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 29px; wrap: word-wrap; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
+@@ -2002,6 +2004,7 @@ export component MainWindow inherits Window {
  
          // Recent connections: previews, presence badges, and separate primary/overflow actions.
          recent-panel := TouchArea {
 +            visible: !root.host-only;
-             y: 260px;
+             y: 254px;
              height: parent.height - self.y;
              // This observer survives model resets that destroy hovered cards
 diff --git a/apps/desktop/src/updater/private_update_config.h b/apps/desktop/src/updater/private_update_config.h
@@ -440,7 +443,7 @@ index 0000000..e187050
 +
 +#endif  // _PRIVATE_UPDATE_CONFIG_H_
 diff --git a/apps/desktop/src/updater/update_core.cpp b/apps/desktop/src/updater/update_core.cpp
-index a9656c6..1d0d6af 100644
+index 3119363..a9fea93 100644
 --- a/apps/desktop/src/updater/update_core.cpp
 +++ b/apps/desktop/src/updater/update_core.cpp
 @@ -1,5 +1,8 @@
@@ -452,7 +455,7 @@ index a9656c6..1d0d6af 100644
  #include <app_version.h>
  #include <httplib.h>
  #include <nlohmann/json.hpp>
-@@ -22,7 +25,7 @@
+@@ -23,7 +26,7 @@
  namespace crossdesk::updater {
  namespace {
  constexpr std::uint64_t kMaxPackageSize = 2ULL * 1024 * 1024 * 1024;
@@ -461,7 +464,7 @@ index a9656c6..1d0d6af 100644
  
  std::string Hex(const unsigned char* data, std::size_t length) {
    constexpr char digits[] = "0123456789abcdef";
-@@ -147,7 +150,7 @@ std::string DownloadUrl(const std::string& manifest, const std::string& platform
+@@ -154,7 +157,7 @@ std::string DownloadUrl(const std::string& manifest, const std::string& platform
      if (download.at("version") == version && download.at("filename") == filename &&
          download.at("url") == url) return url;
    } catch (const std::exception&) {}
@@ -470,7 +473,7 @@ index a9656c6..1d0d6af 100644
  }
  
  std::string SignedDownload(const std::string& manifest, const std::string& platform) {
-@@ -184,9 +187,33 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
+@@ -191,10 +194,34 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
      throw std::runtime_error("Update package verification failed");
  }
  
@@ -497,7 +500,8 @@ index a9656c6..1d0d6af 100644
 +}  // namespace
 +
  void DownloadPackage(const Artifact& artifact, const fs::path& destination,
-                      std::atomic<int>& progress, const std::atomic<bool>& cancel) {
+                      std::atomic<int>& progress, const std::atomic<bool>& cancel, const HttpProxyRoute& proxy) {
+   if (!proxy.valid) throw std::runtime_error("Update proxy configuration unavailable");
    httplib::Client client(kDownloadOrigin);
 +  const auto private_ca = PrivateUpdateCaPath();
 +  if (!private_ca.empty()) client.set_ca_cert_path(private_ca.string(), "");
@@ -535,22 +539,29 @@ index 69ca97f..642905a 100644
      if (download.at("filename") == filename && download.at("url") == url) {
        return url;
 diff --git a/apps/desktop/src/version_checker/version_checker.cpp b/apps/desktop/src/version_checker/version_checker.cpp
-index 8a299aa..2d1644a 100644
+index a493ad4..d9a58c9 100644
 --- a/apps/desktop/src/version_checker/version_checker.cpp
 +++ b/apps/desktop/src/version_checker/version_checker.cpp
-@@ -10,6 +10,7 @@
- #include <nlohmann/json.hpp>
+@@ -11,6 +11,7 @@
  
  #include "rd_log.h"
-+#include "updater/private_update_config.h"
  #include "linux_update_download.h"
++#include "updater/private_update_config.h"
  #ifndef __OHOS__
  #include "updater/update_core.h"
-@@ -104,10 +105,32 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
+ #include "updater/update_platform.h"
+@@ -21,6 +22,7 @@
+ #include <filesystem>
+ #include <string>
+ #include <utility>
++#include <variant>
+ #include <vector>
+ 
+ namespace crossdesk {
+@@ -108,6 +110,29 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
  }
  #endif
  
--}  // namespace
 +#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && !defined(__OHOS__) && \
 +    !defined(__linux__)
 +std::string FindPrivateUpdateCa() {
@@ -573,16 +584,58 @@ index 8a299aa..2d1644a 100644
 +  return {};
 +}
 +#endif
++
+ UpdateCheckResult ParseManifest(const std::string& body) {
+   try {
+     const auto manifest = nlohmann::json::parse(body);
+@@ -116,7 +141,7 @@ UpdateCheckResult ParseManifest(const std::string& body) {
+ #if defined(__OHOS__)
+       // A Linux package cannot be installed by Harmony's package manager.
+       // Until the manifest has a Harmony artifact, use the release website.
+-      info->download_url = "https://crossdesk.cn";
++      info->download_url = CROSSDESK_UPDATE_FALLBACK_URL;
+ #elif defined(__linux__)
+       std::string architecture;
+ #if defined(__x86_64__)
+@@ -142,7 +167,7 @@ UpdateCheckResult ParseManifest(const std::string& body) {
+       info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
+ #endif
+ #if !CROSSDESK_PORTABLE
+-      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
++      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != CROSSDESK_UPDATE_FALLBACK_URL)
+         info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
+ #endif
+ #endif
+@@ -157,25 +182,9 @@ UpdateCheckResult ParseManifest(const std::string& body) {
+   return UpdateCheckError::Failed;
+ }
  
--std::optional<VersionInfo> CheckUpdate() {
--  httplib::Client cli("https://version.crossdesk.cn");
-+std::optional<std::string> FetchManifest(const char* host, const char* path,
-+                                         [[maybe_unused]] bool private_server) {
+-}  // namespace
+-
+-UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
+-  if (!proxy.valid) return UpdateCheckError::Failed;
+-  if (proxy.url.empty()) return CheckUpdate();
+-  std::string body;
+-  const auto result = GetViaProxy(proxy, std::string("https://") + kUpdateServerHost + "/version.json",
+-      true, 15, [&](const char* bytes, size_t n) {
+-        if (n > 1024 * 1024 - body.size()) return false;
+-        body.append(bytes, n);
+-        return true;
+-      });
+-  if (result.ok) return ParseManifest(body);
+-  LOG_WARN("Proxied version check failed: CONNECT={} HTTP={}", result.connect_status, result.status);
+-  return result.certificate_error ? UpdateCheckError::CertificateVerification : UpdateCheckError::Failed;
+-}
+-
+-UpdateCheckResult CheckUpdate() {
+-  httplib::Client cli(std::string("https://") + kUpdateServerHost);
++UpdateCheckResult FetchManifestDirect(const char* host, const char* path,
++                                      [[maybe_unused]] bool private_server) {
 +  httplib::Client cli(host);
  
    cli.set_connection_timeout(5);
    cli.set_read_timeout(5);
-@@ -117,64 +140,93 @@ std::optional<VersionInfo> CheckUpdate() {
+@@ -185,15 +194,22 @@ UpdateCheckResult CheckUpdate() {
  
  #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
    ConfigureLinuxCaCerts(&cli);
@@ -596,130 +649,88 @@ index 8a299aa..2d1644a 100644
  #endif
  
 -  auto res = cli.Get("/version.json");
--  if (res) {
--    if (res->status == 200) {
--      try {
--        const auto manifest = nlohmann::json::parse(res->body);
--        auto info = ParseVersionInfo(manifest);
--        if (info) {
 +  auto res = cli.Get(path);
-+  if (!res) {
-+    LogHttpError(res);
-+    return std::nullopt;
-+  }
-+  if (res->status != 200) {
+   if (res) {
+     if (res->status == 200) {
+       return ParseManifest(res->body);
+-    } else {
+-      LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
+     }
 +    LOG_WARN("Failed to fetch version.json from {}: HTTP status={}", host,
 +             res->status);
-+    return std::nullopt;
-+  }
-+  return res->body;
-+}
-+
+   } else {
+     LogHttpError(res);
+     if (res.error() == httplib::Error::SSLServerVerification ||
+@@ -204,4 +220,51 @@ UpdateCheckResult CheckUpdate() {
+   return UpdateCheckError::Failed;
+ }
+ 
 +}  // namespace
 +
-+std::optional<VersionInfo> CheckUpdate() {
++UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
 +#if defined(CROSSDESK_HOST_ONLY) && CROSSDESK_HOST_ONLY
-+  return std::nullopt;
++  return UpdateCheckError::Failed;
 +#endif
-+  auto body = FetchManifest(CROSSDESK_UPDATE_MANIFEST_HOST,
-+                            CROSSDESK_UPDATE_MANIFEST_PATH, false);
-+#if defined(CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST)
-+  if (!body) {
-+    LOG_INFO("Primary update manifest is unreachable, trying {}",
-+             CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST);
-+    body = FetchManifest(CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST,
-+                         CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH, true);
-+  }
-+#endif
-+  if (!body) {
-+    return std::nullopt;
-+  }
++  if (!proxy.valid) return UpdateCheckError::Failed;
++  if (proxy.url.empty()) return CheckUpdate();
 +
-+  try {
-+    const auto manifest = nlohmann::json::parse(*body);
-+    auto info = ParseVersionInfo(manifest);
-+    if (info) {
- #if defined(__OHOS__)
--          // A Linux package cannot be installed by Harmony's package manager.
--          // Until the manifest has a Harmony artifact, use the release website.
--          info->download_url = "https://crossdesk.cn";
-+      // A Linux package cannot be installed by Harmony's package manager.
-+      // Until the manifest has a Harmony artifact, use the release website.
-+      info->download_url = CROSSDESK_UPDATE_FALLBACK_URL;
- #elif defined(__linux__)
--          std::string architecture;
-+      std::string architecture;
- #if defined(__x86_64__)
--          architecture = "amd64";
-+      architecture = "amd64";
- #elif defined(__aarch64__)
--          architecture = "arm64";
-+      architecture = "arm64";
- #endif
--          std::error_code error;
--          const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
--          info->download_url = LinuxUpdateDownloadUrl(
--              manifest, *info, architecture,
--              error ? std::filesystem::path{} : executable.parent_path());
-+      std::error_code error;
-+      const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-+      info->download_url = LinuxUpdateDownloadUrl(
-+          manifest, *info, architecture,
-+          error ? std::filesystem::path{} : executable.parent_path());
- #endif
- #ifndef __OHOS__
--          const auto platform = updater::PlatformKey(updater::ExecutablePath(),
-+      const auto platform = updater::PlatformKey(updater::ExecutablePath(),
- #if CROSSDESK_PORTABLE
--                                                     true
-+                                                 true
- #else
--                                                     false
-+                                                 false
- #endif
--          );
-+      );
- #if !defined(__linux__)
--          info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
-+      info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
- #endif
- #if !CROSSDESK_PORTABLE
--          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
--            info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
-+      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != CROSSDESK_UPDATE_FALLBACK_URL)
-+        info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
- #endif
- #endif
--          LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
--                   info->version, info->release_date, info->patch);
--        } else {
--          LOG_WARN("version.json does not contain a valid version");
--        }
--        return info;
--      } catch (const std::exception& e) {
--        LOG_WARN("Failed to parse version.json: {}", e.what());
--        return std::nullopt;
--      }
-+      LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
-+               info->version, info->release_date, info->patch);
-     } else {
--      LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
--      return std::nullopt;
-+      LOG_WARN("version.json does not contain a valid version");
-     }
--  } else {
--    LogHttpError(res);
-+    return info;
-+  } catch (const std::exception& e) {
-+    LOG_WARN("Failed to parse version.json: {}", e.what());
-     return std::nullopt;
-   }
- }
++  auto fetch = [&](const char* host, const char* path) -> UpdateCheckResult {
++    std::string body;
++    const auto result = GetViaProxy(
++        proxy, std::string(host) + path, true, 15,
++        [&](const char* bytes, size_t n) {
++          if (n > 1024 * 1024 - body.size()) return false;
++          body.append(bytes, n);
++          return true;
++        });
++    if (result.ok) return ParseManifest(body);
++    LOG_WARN("Proxied version check failed: CONNECT={} HTTP={}",
++             result.connect_status, result.status);
++    return result.certificate_error ? UpdateCheckError::CertificateVerification
++                                    : UpdateCheckError::Failed;
++  };
++
++  auto primary = fetch(CROSSDESK_UPDATE_MANIFEST_HOST,
++                       CROSSDESK_UPDATE_MANIFEST_PATH);
++  if (std::holds_alternative<VersionInfo>(primary)) return primary;
++  LOG_INFO("Primary proxied update manifest failed, trying {}",
++           CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST);
++  return fetch(CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST,
++               CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH);
++}
++
++UpdateCheckResult CheckUpdate() {
++#if defined(CROSSDESK_HOST_ONLY) && CROSSDESK_HOST_ONLY
++  return UpdateCheckError::Failed;
++#endif
++  auto primary = FetchManifestDirect(CROSSDESK_UPDATE_MANIFEST_HOST,
++                                     CROSSDESK_UPDATE_MANIFEST_PATH, false);
++  if (std::holds_alternative<VersionInfo>(primary)) return primary;
++  LOG_INFO("Primary update manifest failed, trying {}",
++           CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST);
++  return FetchManifestDirect(CROSSDESK_UPDATE_MANIFEST_FALLBACK_HOST,
++                             CROSSDESK_UPDATE_MANIFEST_FALLBACK_PATH, true);
++}
++
+ }  // namespace crossdesk
+diff --git a/apps/desktop/src/version_checker/version_checker.h b/apps/desktop/src/version_checker/version_checker.h
+index 0f39930..349b099 100644
+--- a/apps/desktop/src/version_checker/version_checker.h
++++ b/apps/desktop/src/version_checker/version_checker.h
+@@ -14,7 +14,7 @@
+ 
+ namespace crossdesk {
+ 
+-inline constexpr char kUpdateServerHost[] = "version.crossdesk.cn";
++inline constexpr char kUpdateServerHost[] = "github.com";
+ enum class UpdateCheckError { Failed, CertificateVerification };
+ using UpdateCheckResult = std::variant<UpdateCheckError, VersionInfo>;
+ 
 diff --git a/apps/desktop/xmake/options.lua b/apps/desktop/xmake/options.lua
-index 836a935..1c370ca 100644
+index 4c80b6e..8a49c42 100644
 --- a/apps/desktop/xmake/options.lua
 +++ b/apps/desktop/xmake/options.lua
-@@ -34,6 +34,12 @@ function setup_options_and_dependencies(enable_dependencies)
+@@ -40,6 +40,12 @@ function setup_options_and_dependencies(enable_dependencies)
          set_description("Build CrossDesk as a portable package that stores data beside the executable")
      option_end()
  
@@ -732,7 +743,7 @@ index 836a935..1c370ca 100644
      -- Keep options discoverable when switching back from a CLI-only build.
      if enable_dependencies == false then
          return
-@@ -47,6 +53,7 @@ function setup_options_and_dependencies(enable_dependencies)
+@@ -53,6 +59,7 @@ function setup_options_and_dependencies(enable_dependencies)
      add_defines("USE_CUDA=" .. (is_config("USE_CUDA", true) and "1" or "0"))
      add_defines("USE_WAYLAND=" .. (is_config("USE_WAYLAND", true) and "1" or "0"))
      add_defines("USE_DRM=" .. (is_config("USE_DRM", true) and "1" or "0"))
@@ -781,14 +792,14 @@ index 0000000..91be967
 +-----END CERTIFICATE-----
 diff --git a/custom/build-linux.sh b/custom/build-linux.sh
 new file mode 100755
-index 0000000..293a6ee
+index 0000000..65c89ef
 --- /dev/null
 +++ b/custom/build-linux.sh
 @@ -0,0 +1,26 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +
-+VERSION="${1:-1.7.8-1-20261201}"
++VERSION="${1:-1.7.10-20261211}"
 +HOST_ONLY="${HOST_ONLY:-n}"
 +ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 +
@@ -813,14 +824,14 @@ index 0000000..293a6ee
 +fi
 diff --git a/custom/build-macos.sh b/custom/build-macos.sh
 new file mode 100755
-index 0000000..0eff80f
+index 0000000..31dadb1
 --- /dev/null
 +++ b/custom/build-macos.sh
 @@ -0,0 +1,18 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +
-+VERSION="${1:-1.7.8-1-20261201}"
++VERSION="${1:-1.7.10-20261211}"
 +HOST_ONLY="${HOST_ONLY:-n}"
 +ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 +
@@ -837,12 +848,12 @@ index 0000000..0eff80f
 +fi
 diff --git a/custom/build-windows.ps1 b/custom/build-windows.ps1
 new file mode 100644
-index 0000000..53ae847
+index 0000000..83d6526
 --- /dev/null
 +++ b/custom/build-windows.ps1
 @@ -0,0 +1,24 @@
 +param(
-+  [string]$Version = "1.7.8-1-20261201",
++  [string]$Version = "1.7.10-20261211",
 +  [switch]$HostOnly
 +)
 +

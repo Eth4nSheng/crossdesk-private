@@ -116,7 +116,7 @@ jobs:
               print('yes')
           PY
           )
-          if [ "$due" != "yes" ]; then
+          if [ "$due" != "yes" ] && [ "$BUILD" != "true" ]; then
             echo "Heartbeat not due yet"
             exit 0
           fi
