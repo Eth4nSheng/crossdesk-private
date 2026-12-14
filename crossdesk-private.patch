@@ -370,7 +370,7 @@ index 2309f43..0eedc3b 100644
    if (!IdConnectionsAllowed()) return -1;
    const auto stale = FindRemoteSession(remote_id);
 diff --git a/apps/desktop/src/gui/ui/main_window.slint b/apps/desktop/src/gui/ui/main_window.slint
-index 9edaa42..3287555 100644
+index 9edaa42..2f1773d 100644
 --- a/apps/desktop/src/gui/ui/main_window.slint
 +++ b/apps/desktop/src/gui/ui/main_window.slint
 @@ -866,6 +866,7 @@ export component MainWindow inherits Window {
@@ -381,7 +381,15 @@ index 9edaa42..3287555 100644
      in property <bool> password-visible: false;
      in property <bool> password-change-pending: false;
      in property <HostPresence> host-presence: unused;
-@@ -1606,7 +1607,7 @@ export component MainWindow inherits Window {
+@@ -1022,6 +1023,7 @@ export component MainWindow inherits Window {
+     in property <bool> host-proxy-save-pending;
+     in-out property <bool> force-relay-enabled: false;
+     in-out property <bool> self-hosted-enabled: false;
++    in property <bool> show-self-host-settings: false;
+     in-out property <bool> autostart-enabled: false;
+     in property <bool> autostart-available: true;
+     in property <bool> service-autostart-platform: false;
+@@ -1606,7 +1608,7 @@ export component MainWindow inherits Window {
              z: 1;
              local-card := WorkbenchCard {
                  x: 0px; y: 0px;
@@ -390,7 +398,7 @@ index 9edaa42..3287555 100644
                  Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
                  Text { x: 16px; y: 38px; width: parent.width - 32px; height: 29px; wrap: word-wrap; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
                  local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted-text; vertical-alignment: top; }
-@@ -1915,6 +1916,7 @@ export component MainWindow inherits Window {
+@@ -1915,6 +1917,7 @@ export component MainWindow inherits Window {
                  }
              }
              WorkbenchCard {
@@ -398,7 +406,7 @@ index 9edaa42..3287555 100644
                  x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
                  Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
                  Text { x: 16px; y: 38px; width: parent.width - 32px; height: 29px; wrap: word-wrap; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
-@@ -2002,6 +2004,7 @@ export component MainWindow inherits Window {
+@@ -2002,6 +2005,7 @@ export component MainWindow inherits Window {
  
          // Recent connections: previews, presence badges, and separate primary/overflow actions.
          recent-panel := TouchArea {
@@ -406,6 +414,24 @@ index 9edaa42..3287555 100644
              y: 254px;
              height: parent.height - self.y;
              // This observer survives model resets that destroy hovered cards
+@@ -3755,7 +3759,7 @@ export component MainWindow inherits Window {
+                                 checked: true;
+                                 enabled: false;
+                             }
+-                            SettingsToggleRow {
++                            if root.show-self-host-settings: SettingsToggleRow {
+                                 label: UiStrings.self-hosted;
+                                 label-reserve: self-host-edit.width + 84px;
+                                 checked <=> root.self-hosted-enabled; enabled: !root.settings-session-active && !root.ip-only-draft;
+@@ -4061,7 +4065,7 @@ export component MainWindow inherits Window {
+         action(action, id, key) => { root.trust-action(action, id, key); }
+     }
+ 
+-    if root.self-host-settings-open: Rectangle {
++    if root.self-host-settings-open && root.show-self-host-settings: Rectangle {
+         background: #15223835;
+         z: 49;
+         TouchArea { clicked => { focus-sink.focus(); } }
 diff --git a/apps/desktop/src/updater/private_update_config.h b/apps/desktop/src/updater/private_update_config.h
 new file mode 100644
 index 0000000..e187050

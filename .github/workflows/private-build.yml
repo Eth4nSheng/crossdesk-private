@@ -7,6 +7,10 @@ on:
         description: "上游 tag（留空使用最新 release）"
         required: false
         type: string
+      version_override:
+        description: "覆盖客户端版本号（如 1.7.10-1-20261211），留空用上游版本"
+        required: false
+        type: string
       force:
         description: "即使该版本已发布也重新构建"
         required: false
@@ -51,6 +55,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATE_SIGNING_KEY_BASE64: ${{ secrets.UPDATE_SIGNING_KEY_BASE64 }}
           INPUT_TAG: ${{ inputs.upstream_tag }}
+          INPUT_VERSION_OVERRIDE: ${{ inputs.version_override }}
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
@@ -68,6 +73,13 @@ jobs:
             echo "::error::上游 tag ${TAG} 无法转换为合法版本号"
             exit 1
           fi
+          if [ -n "${INPUT_VERSION_OVERRIDE}" ]; then
+            if [[ ! "${INPUT_VERSION_OVERRIDE}" =~ ^[0-9]+(\.[0-9]+)+(-[0-9]+)*$ ]]; then
+              echo "::error::version_override ${INPUT_VERSION_OVERRIDE} 不是合法版本号"
+              exit 1
+            fi
+            VERSION="${INPUT_VERSION_OVERRIDE}"
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -84,10 +96,12 @@ jobs:
           mkdir -p feed
           gh release download "${FEED_TAG}" -p version.json -D feed --clobber 2>/dev/null || true
           CURRENT=""
+          CURRENT_VERSION=""
           if [ -f feed/version.json ]; then
             CURRENT=$(python3 -c "import json;print(json.load(open('feed/version.json')).get('upstreamTag',''))" 2>/dev/null || true)
+            CURRENT_VERSION=$(python3 -c "import json;print(json.load(open('feed/version.json')).get('version',''))" 2>/dev/null || true)
           fi
-          if [ "${CURRENT}" = "${TAG}" ] && [ "${FORCE}" != "true" ]; then
+          if [ "${CURRENT}" = "${TAG}" ] && [ "${CURRENT_VERSION}" = "${VERSION}" ] && [ "${FORCE}" != "true" ]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
             echo "Feed already at ${TAG}, skipping build"
           else
@@ -577,7 +591,6 @@ jobs:
           ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
           ssh -i /tmp/deploy_key -o IdentitiesOnly=yes \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            'python3 /home/updates/pull-updates.py'
             'python3 /home/updates/pull-updates.py'
 
       - name: Prune old release assets
