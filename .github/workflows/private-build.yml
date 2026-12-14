@@ -535,7 +535,20 @@ jobs:
           chmod 0644 version.json index.html
           head -c 400 version.json
 
-      - name: Upload packages to update host
+      - name: Publish release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
+            gh release create "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "CrossDesk update feed" \
+              --notes "Signed manifest and installers for the private CrossDesk build."
+          gh release upload "${FEED_TAG}" packages/* version.json index.html \
+            --repo "${GITHUB_REPOSITORY}" --clobber
+
+      - name: Trigger server pull
         shell: bash
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -546,25 +559,6 @@ jobs:
           chmod 600 /tmp/deploy_key
           mkdir -p ~/.ssh
           ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
-          scp -i /tmp/deploy_key -o IdentitiesOnly=yes \
-            packages/* version.json index.html "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/"
-
-      - name: Upload version.json to GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh release view "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
-            gh release create "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" \
-              --title "CrossDesk update feed" \
-              --notes "Signed manifest for the private CrossDesk build."
-          gh release upload "${FEED_TAG}" version.json \
-            --repo "${GITHUB_REPOSITORY}" --clobber
-
-      - name: Keep the latest three package versions on the host
-        shell: bash
-        run: |
           ssh -i /tmp/deploy_key -o IdentitiesOnly=yes \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            'ls -1t '"${DEPLOY_PATH}"'/*.deb '"${DEPLOY_PATH}"'/*.pkg '"${DEPLOY_PATH}"'/*.exe 2>/dev/null | tail -n +13 | xargs -r rm -f'
+            'python3 /home/updates/pull-updates.py'
