@@ -587,8 +587,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          gh release view "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" \
-            --json assets --jq '.assets[] | [.id, .name, .createdAt] | @tsv' > /tmp/assets.tsv
+          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${FEED_TAG}" --jq .id)
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets" \
+            --jq '.[] | [.id, .name, .created_at] | @tsv' > /tmp/assets.tsv
           python3 - "$VERSION" <<'PY'
           import os, re, subprocess, sys
           current = sys.argv[1]
