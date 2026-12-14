@@ -578,3 +578,48 @@ jobs:
           ssh -i /tmp/deploy_key -o IdentitiesOnly=yes \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
             'python3 /home/updates/pull-updates.py'
+            'python3 /home/updates/pull-updates.py'
+
+      - name: Prune old release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release view "${FEED_TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --json assets --jq '.assets[] | [.id, .name, .createdAt] | @tsv' > /tmp/assets.tsv
+          python3 - "$VERSION" <<'PY'
+          import os, re, subprocess, sys
+          current = sys.argv[1]
+          pattern = re.compile(r'-v([0-9][0-9.\-]*)\.(?:deb|pkg|exe)$')
+          groups = {}
+          for line in open('/tmp/assets.tsv', encoding='utf-8'):
+              parts = line.rstrip('\n').split('\t')
+              if len(parts) != 3:
+                  continue
+              asset_id, name, created = parts
+              match = pattern.search(name)
+              if match:
+                  groups.setdefault(match.group(1), []).append((created, asset_id, name))
+          if current not in groups:
+              print(f'current version {current} not found; skipping cleanup')
+              sys.exit(0)
+          keep = {current}
+          others = [
+              (max(item[0] for item in items), version)
+              for version, items in groups.items() if version != current
+          ]
+          if others:
+              keep.add(max(others)[1])
+          print('keeping versions:', ', '.join(sorted(keep)))
+          for version, items in groups.items():
+              if version in keep:
+                  continue
+              for created, asset_id, name in items:
+                  print(f'delete {name} ({asset_id})')
+                  subprocess.check_call([
+                      'gh', 'api', '-X', 'DELETE',
+                      f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/assets/{asset_id}",
+                  ], stdout=subprocess.DEVNULL)
+          PY
