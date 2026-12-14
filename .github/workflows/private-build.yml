@@ -138,6 +138,22 @@ jobs:
           git commit -m "chore: heartbeat ${now}"
           git push origin HEAD:main
 
+      - name: Sync server feed
+        if: steps.resolve.outputs.build != 'true'
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i /tmp/deploy_key -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'python3 /home/updates/pull-updates.py'
+
   linux-amd64:
     name: Linux amd64
     needs: prepare
