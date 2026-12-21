@@ -31,7 +31,7 @@ env:
   UPSTREAM_REPO: kunkundi/crossdesk
   FEED_TAG: update
   # 补丁基线；重新 rebase 补丁时同步修改这一行，用于 3-way 合并
-  PATCH_BASE_TAG: v1.7.10-20261211
+  PATCH_BASE_TAG: v1.7.13-4-20261221
   UPDATE_ORIGIN: https://47.101.34.130:8443
   DEPLOY_HOST: 47.101.34.130
   DEPLOY_USER: updates
@@ -217,8 +217,8 @@ jobs:
             || { echo "::error::缺少 show-self-host-settings 属性，自托管地址可能暴露。"; fail=1; }
           grep -Eq 'if root\.self-host-settings-open && root\.show-self-host-settings' "$file" \
             || { echo "::error::自托管编辑弹窗没有被 show-self-host-settings 包住。"; fail=1; }
-          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*SettingsToggleRow' "$file" \
-            || { echo "::error::设置页的自托管入口没有被 show-self-host-settings 包住。"; fail=1; }
+          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*Settings' "$file" \
+            || { echo "::error::设置页的自托管/服务器入口没有被 show-self-host-settings 包住。"; fail=1; }
           if grep -Rq '^<<<<<<< ' apps/desktop/src --include=*.slint --include=*.cpp --include=*.h; then
             echo "::error::源码里有未解决的合并冲突标记。"
             fail=1
@@ -357,8 +357,8 @@ jobs:
             || { echo "::error::缺少 show-self-host-settings 属性，自托管地址可能暴露。"; fail=1; }
           grep -Eq 'if root\.self-host-settings-open && root\.show-self-host-settings' "$file" \
             || { echo "::error::自托管编辑弹窗没有被 show-self-host-settings 包住。"; fail=1; }
-          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*SettingsToggleRow' "$file" \
-            || { echo "::error::设置页的自托管入口没有被 show-self-host-settings 包住。"; fail=1; }
+          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*Settings' "$file" \
+            || { echo "::error::设置页的自托管/服务器入口没有被 show-self-host-settings 包住。"; fail=1; }
           if grep -Rq '^<<<<<<< ' apps/desktop/src --include=*.slint --include=*.cpp --include=*.h; then
             echo "::error::源码里有未解决的合并冲突标记。"
             fail=1
@@ -477,8 +477,8 @@ jobs:
             || { echo "::error::缺少 show-self-host-settings 属性，自托管地址可能暴露。"; fail=1; }
           grep -Eq 'if root\.self-host-settings-open && root\.show-self-host-settings' "$file" \
             || { echo "::error::自托管编辑弹窗没有被 show-self-host-settings 包住。"; fail=1; }
-          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*SettingsToggleRow' "$file" \
-            || { echo "::error::设置页的自托管入口没有被 show-self-host-settings 包住。"; fail=1; }
+          grep -Eq 'if root\.show-self-host-settings[[:space:]]*:[[:space:]]*Settings' "$file" \
+            || { echo "::error::设置页的自托管/服务器入口没有被 show-self-host-settings 包住。"; fail=1; }
           if grep -Rq '^<<<<<<< ' apps/desktop/src --include=*.slint --include=*.cpp --include=*.h; then
             echo "::error::源码里有未解决的合并冲突标记。"
             fail=1
